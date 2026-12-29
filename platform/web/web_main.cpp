@@ -65,8 +65,7 @@ enum MinigameStartupStatus {
 	MINIGAME_STARTUP_IDLE = 0,
 	MINIGAME_STARTUP_RUNNING = 1,
 	MINIGAME_STARTUP_DONE = 2,
-	MINIGAME_STARTUP_CANCELLED = 3,
-	MINIGAME_STARTUP_ERROR = 4,
+	MINIGAME_STARTUP_ERROR = 3,
 };
 
 enum MinigameStartupStage {
@@ -84,7 +83,6 @@ enum MinigameStartupStage {
 
 static int startup_status = MINIGAME_STARTUP_IDLE;
 static int startup_stage = MINIGAME_STAGE_NONE;
-static bool startup_cancel_requested = false;
 static bool startup_abi_ready = false;
 static bool startup_dispose_scheduled = false;
 
@@ -190,26 +188,21 @@ static void start_game_main_loop(bool p_run_first_iteration) {
 	}
 }
 
-static void stop_staged_startup(int p_status) {
-	startup_status = p_status;
+static void stop_staged_startup() {
+	startup_status = MINIGAME_STARTUP_ERROR;
 	emscripten_cancel_main_loop();
-	MINIGAME_TRACE_POINT_ARG("lifecycle", p_status == MINIGAME_STARTUP_CANCELLED ? "startup_cancelled" : "startup_failed", startup_stage);
+	MINIGAME_TRACE_POINT_ARG("lifecycle", "startup_failed", startup_stage);
 	flush_startup_trace_once();
 }
 
 static void startup_loop_callback() {
-	if (startup_cancel_requested) {
-		stop_staged_startup(MINIGAME_STARTUP_CANCELLED);
-		return;
-	}
-
 	MINIGAME_TRACE_SCOPE_ARG("startup", "step", startup_stage);
 
 	switch (startup_stage) {
 		case MINIGAME_STAGE_SETUP2_PRE_RENDER: {
 			const Error err = Main::setup2_stage_pre_render();
 			if (err != OK) {
-				stop_staged_startup(MINIGAME_STARTUP_ERROR);
+				stop_staged_startup();
 				return;
 			}
 			startup_stage = MINIGAME_STAGE_RENDER_BEGIN;
@@ -217,7 +210,7 @@ static void startup_loop_callback() {
 		case MINIGAME_STAGE_RENDER_BEGIN: {
 			const Error err = Main::setup2_stage_render_begin(true);
 			if (err != OK) {
-				stop_staged_startup(MINIGAME_STARTUP_ERROR);
+				stop_staged_startup();
 				return;
 			}
 			startup_stage = MINIGAME_STAGE_RENDER_VARIANTS;
@@ -238,7 +231,7 @@ static void startup_loop_callback() {
 		case MINIGAME_STAGE_SERVICES: {
 			const Error err = Main::setup2_stage_services(true);
 			if (err != OK) {
-				stop_staged_startup(MINIGAME_STARTUP_ERROR);
+				stop_staged_startup();
 				return;
 			}
 			startup_stage = MINIGAME_STAGE_SCENE_TYPES;
@@ -246,7 +239,7 @@ static void startup_loop_callback() {
 		case MINIGAME_STAGE_SCENE_TYPES: {
 			const Error err = Main::setup2_stage_scene_types();
 			if (err != OK) {
-				stop_staged_startup(MINIGAME_STARTUP_ERROR);
+				stop_staged_startup();
 				return;
 			}
 			startup_stage = MINIGAME_STAGE_SCENE_MODULES;
@@ -254,7 +247,7 @@ static void startup_loop_callback() {
 		case MINIGAME_STAGE_SCENE_MODULES: {
 			const Error err = Main::setup2_stage_scene_modules();
 			if (err != OK) {
-				stop_staged_startup(MINIGAME_STARTUP_ERROR);
+				stop_staged_startup();
 				return;
 			}
 			startup_stage = MINIGAME_STAGE_FINALIZE;
@@ -262,22 +255,18 @@ static void startup_loop_callback() {
 		case MINIGAME_STAGE_FINALIZE: {
 			const Error err = Main::setup2_stage_finalize();
 			if (err != OK) {
-				stop_staged_startup(MINIGAME_STARTUP_ERROR);
+				stop_staged_startup();
 				return;
 			}
 			startup_stage = MINIGAME_STAGE_MAIN_START;
 		} break;
 		case MINIGAME_STAGE_MAIN_START: {
-			if (startup_cancel_requested) {
-				stop_staged_startup(MINIGAME_STARTUP_CANCELLED);
-				return;
-			}
 			emscripten_cancel_main_loop();
 			start_game_main_loop(false);
 			return;
 		}
 		default:
-			stop_staged_startup(MINIGAME_STARTUP_ERROR);
+			stop_staged_startup();
 			return;
 	}
 
@@ -329,24 +318,16 @@ extern "C" EMSCRIPTEN_KEEPALIVE int godot_minigame_startup_stage() {
 	return startup_stage;
 }
 
-extern "C" EMSCRIPTEN_KEEPALIVE void godot_minigame_startup_cancel() {
-	if (startup_status == MINIGAME_STARTUP_RUNNING) {
-		// The scheduler observes this only between startup steps. A blocking
-		// WebGL call already in progress is never interrupted.
-		startup_cancel_requested = true;
-	}
-}
-
 extern "C" EMSCRIPTEN_KEEPALIVE int godot_minigame_startup_dispose() {
-	if (startup_status != MINIGAME_STARTUP_CANCELLED && startup_status != MINIGAME_STARTUP_ERROR) {
+	if (startup_status != MINIGAME_STARTUP_ERROR) {
 		return 0;
 	}
 	if (!os) {
 		return 0;
 	}
-	// The JS driver calls this only after it has observed the terminal status.
+	// The JS driver calls this only after it has observed the terminal error.
 	// The platform shutdown hook removes listeners and closes audio before the
-	// runtime exits; any retry must create a new Module.
+	// runtime exits.
 	schedule_runtime_dispose();
 	return 1;
 }
@@ -383,7 +364,7 @@ extern EMSCRIPTEN_KEEPALIVE int godot_web_main(int argc, char *argv[]) {
 	if (MinigameStartup::is_staged()) {
 		if (!startup_abi_ready) {
 			ERR_PRINT("Minigame staged startup requires the matching template JS driver (ABI 1). Refusing to start a half-compatible engine.");
-			stop_staged_startup(MINIGAME_STARTUP_ERROR);
+			stop_staged_startup();
 			schedule_runtime_dispose();
 			return EXIT_FAILURE;
 		}

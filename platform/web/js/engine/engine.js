@@ -78,16 +78,12 @@ const Engine = (function () {
 				if (initPromise) {
 					return initPromise;
 				}
-				if (basePath) {
-					this._basePath = basePath;
-				}
-				const resolvedBasePath = basePath || this._basePath;
 				if (loadPromise == null) {
-					if (!resolvedBasePath) {
+					if (!basePath) {
 						initPromise = Promise.reject(new Error('A base path must be provided when calling `init` and the engine is not loaded.'));
 						return initPromise;
 					}
-					Engine.load(resolvedBasePath, this.config.fileSizes[`${resolvedBasePath}.wasm`]);
+					Engine.load(basePath, this.config.fileSizes[`${basePath}.wasm`]);
 				}
 				const me = this;
 				function doInit(promise) {
@@ -240,16 +236,6 @@ const Engine = (function () {
 							initPromise = null;
 							if (status === 2) {
 								resolve();
-							} else if (status === 3) {
-								// Cancellation is a normal result. A retry must create a new runtime.
-								const disposeStartup = runtime['_godot_minigame_startup_dispose'];
-								if (typeof disposeStartup === 'function') {
-									disposeStartup();
-								}
-								if (me.rtenv === runtime) {
-									me.rtenv = null;
-								}
-								resolve({ status: 'cancelled' });
 							} else {
 								const disposeStartup = runtime['_godot_minigame_startup_dispose'];
 								if (typeof disposeStartup === 'function') {
@@ -264,25 +250,6 @@ const Engine = (function () {
 						pollStartup();
 					});
 				});
-			},
-
-			/**
-			 * Request cancellation of a staged startup. Cancellation is observed
-			 * between startup stages; the promise returned by start() resolves
-			 * with { status: 'cancelled' } after cleanup. A retry must initialize
-			 * a new engine runtime.
-			 *
-			 * @return {boolean} Whether a running staged startup accepted the request.
-			 */
-			cancelStartup: function () {
-				if (this.rtenv
-					&& typeof this.rtenv['_godot_minigame_startup_status'] === 'function'
-					&& this.rtenv['_godot_minigame_startup_status']() === 1
-					&& typeof this.rtenv['_godot_minigame_startup_cancel'] === 'function') {
-					this.rtenv['_godot_minigame_startup_cancel']();
-					return true;
-				}
-				return false;
 			},
 
 			/**

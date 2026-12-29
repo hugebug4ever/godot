@@ -158,8 +158,8 @@ if ! grep -qF 'GodotJSWrapper' "${PACKAGE_DIR}/godot.js"; then
     echo "godot.js is missing GodotJSWrapper" >&2
     exit 1
 fi
-if ! grep -qF 'cancelStartup' "${PACKAGE_DIR}/godot.js"; then
-    echo "godot.js is missing the staged startup cancellation entry point" >&2
+if grep -qF 'cancelStartup' "${PACKAGE_DIR}/godot.js"; then
+    echo "godot.js unexpectedly contains the staged startup cancellation entry point" >&2
     exit 1
 fi
 
@@ -198,8 +198,10 @@ const requiredExports = [
     'godot_minigame_startup_prepare',
     'godot_minigame_startup_status',
     'godot_minigame_startup_stage',
-    'godot_minigame_startup_cancel',
     'godot_minigame_startup_dispose',
+];
+const forbiddenExports = [
+    'godot_minigame_startup_cancel',
 ];
 const exportNames = new Set(WebAssembly.Module.exports(wasm)
     .filter(({ kind }) => kind === 'function')
@@ -212,6 +214,11 @@ const missingExports = requiredExports.filter((name) => {
 });
 if (missingExports.length > 0) {
     console.error(`godot.wasm is missing startup ABI exports: ${missingExports.join(', ')}`);
+    process.exitCode = 1;
+}
+const unexpectedExports = forbiddenExports.filter((name) => exportNames.has(name));
+if (unexpectedExports.length > 0) {
+    console.error(`godot.wasm contains removed startup ABI exports: ${unexpectedExports.join(', ')}`);
     process.exitCode = 1;
 }
 const missingBindings = requiredExports.filter((name) => !engine.includes(name));
