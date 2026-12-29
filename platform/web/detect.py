@@ -128,7 +128,6 @@ def configure(env: "SConsEnvironment"):
         "_godot_minigame_startup_prepare",
         "_godot_minigame_startup_status",
         "_godot_minigame_startup_stage",
-        "_godot_minigame_startup_cancel",
         "_godot_minigame_startup_dispose",
     ]
     env["EXPORTED_RUNTIME_METHODS"] = []
