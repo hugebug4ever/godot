@@ -1,0 +1,156 @@
+name: Minigame Startup Template
+
+on:
+  push:
+    tags:
+      - minigame-v4.7.2.*
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Optional release tag; leave empty to upload workflow artifacts only
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: minigame-template-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build ${{ matrix.flavor }} template
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        flavor:
+          - release
+          - trace
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Emscripten
+        uses: mymindstorm/setup-emsdk@v16
+        with:
+          version: 4.0.3
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install build and verification tools
+        run: |
+          pip install scons==4.11.1
+          sudo apt-get update
+          sudo apt-get install -y brotli jq wabt zip
+
+      - name: Build and verify twice for deterministic packaging
+        env:
+          FLAVOR: ${{ matrix.flavor }}
+          MINIGAME_REQUIRE_CLEAN: "1"
+          MINIGAME_BUILD_ROOT: ${{ runner.temp }}/minigame-build
+        run: |
+          set -euo pipefail
+          first_dir="${RUNNER_TEMP}/minigame-output-first-${FLAVOR}"
+          second_dir="${RUNNER_TEMP}/minigame-output-second-${FLAVOR}"
+          minigame/scripts/build_wasm_template.sh "$FLAVOR" "$first_dir"
+          minigame/scripts/build_wasm_template.sh "$FLAVOR" "$second_dir"
+          first_zip=$(find "$first_dir" -maxdepth 1 -type f -name '*.zip' -print -quit)
+          second_zip=$(find "$second_dir" -maxdepth 1 -type f -name '*.zip' -print -quit)
+          test -n "$first_zip"
+          test -n "$second_zip"
+          cmp "$first_zip" "$second_zip"
+          cmp "${first_zip}.sha256" "${second_zip}.sha256"
+          cmp "${first_zip%.zip}.provenance.json" "${second_zip%.zip}.provenance.json"
+          mkdir -p "${RUNNER_TEMP}/upload"
+          cp "${first_zip}" "${first_zip}.sha256" "${first_zip%.zip}.provenance.json" "${RUNNER_TEMP}/upload/"
+
+      - name: Upload validated template files
+        uses: actions/upload-artifact@v7
+        with:
+          name: minigame-template-${{ matrix.flavor }}
+          path: ${{ runner.temp }}/upload/*
+          retention-days: 1
+
+  release:
+    name: Publish template release
+    if: github.event_name == 'push' || inputs.release_tag != ''
+    needs:
+      - build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download validated templates
+        uses: actions/download-artifact@v7
+        with:
+          pattern: minigame-template-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Prepare release checksums and provenance
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$RELEASE_TAG" =~ ^minigame-v4\.7\.2\.[0-9A-Za-z._-]+$ ]]; then
+            echo "Release tag must match minigame-v4.7.2.*: $RELEASE_TAG" >&2
+            exit 1
+          fi
+          (
+            cd release-assets
+            sha256sum -- *.zip *.provenance.json | LC_ALL=C sort -k2 > SHA256SUMS
+          )
+          jq -s \
+            --arg repository "$GITHUB_REPOSITORY" \
+            --arg workflow "$GITHUB_WORKFLOW" \
+            --arg run_id "$GITHUB_RUN_ID" \
+            --arg run_attempt "$GITHUB_RUN_ATTEMPT" \
+            --arg ref "$GITHUB_REF" \
+            --arg event "$GITHUB_EVENT_NAME" \
+            --arg workflow_ref "$GITHUB_WORKFLOW_REF" \
+            --arg source_commit "$GITHUB_SHA" \
+            --arg server_url "$GITHUB_SERVER_URL" \
+            '{
+              schema: 1,
+              templateId: "hugebug4ever-godot-minigame-startup",
+              sourceCommit: $source_commit,
+              workflow: {
+                repository: $repository,
+                name: $workflow,
+                runId: $run_id,
+                runAttempt: $run_attempt,
+                ref: $ref,
+                event: $event,
+                workflowRef: $workflow_ref,
+                runUrl: ($server_url + "/" + $repository + "/actions/runs/" + $run_id)
+              },
+              templates: .
+            }' release-assets/*.provenance.json > release-assets/release-provenance.json
+          (
+            cd release-assets
+            sha256sum -- *.zip *.provenance.json | LC_ALL=C sort -k2 > SHA256SUMS
+          )
+
+      - name: Publish immutable GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "Release already exists and will not be replaced: $RELEASE_TAG" >&2
+            exit 1
+          fi
+          mapfile -t assets < <(find release-assets -maxdepth 1 -type f -print | LC_ALL=C sort)
+          gh release create "$RELEASE_TAG" "${assets[@]}" \
+            --target "$GITHUB_SHA" \
+            --latest=false \
+            --title "Minigame startup templates (${RELEASE_TAG})" \
+            --notes "Self-hosted Godot 4.7.2 mini-game startup templates. Contains separate player and diagnostic trace bundles. Not an official or certified godot_for_minigame template. See release-provenance.json and SHA256SUMS for source, toolchain, and artifact integrity."
