@@ -144,12 +144,13 @@ jobs:
           RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.release_tag }}
         run: |
           set -euo pipefail
-          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Release already exists and will not be replaced: $RELEASE_TAG" >&2
             exit 1
           fi
           mapfile -t assets < <(find release-assets -maxdepth 1 -type f -print | LC_ALL=C sort)
           gh release create "$RELEASE_TAG" "${assets[@]}" \
+            --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --latest=false \
             --title "Minigame startup templates (${RELEASE_TAG})" \
