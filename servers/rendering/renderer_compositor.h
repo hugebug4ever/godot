@@ -77,6 +77,13 @@ public:
 	virtual void set_boot_image_with_stretch(const Ref<Image> &p_image, const Color &p_color, RSE::SplashStretchMode p_stretch_mode, bool p_use_filter = true) = 0;
 
 	virtual void initialize() = 0;
+	// Optional phase-split renderer startup for the minigame staged driver.
+	// initialize_scene() creates the scene renderer and returns true when its
+	// startup finished. Returning false means the caller must keep calling
+	// step_scene_initialization() once per scheduling slice until it returns
+	// true. Backends without fine-grained scene startup finish immediately.
+	virtual bool initialize_scene() { return true; }
+	virtual bool step_scene_initialization() { return true; }
 	virtual void begin_frame(double frame_step) = 0;
 
 	virtual void blit_render_targets_to_screen(DisplayServerEnums::WindowID p_screen, const RenderingServerTypes::BlitToScreen *p_render_targets, int p_amount) = 0;

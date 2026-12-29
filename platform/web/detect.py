@@ -120,7 +120,17 @@ def configure(env: "SConsEnvironment"):
 
     env.Append(LIBEMITTER=[library_emitter])
 
-    env["EXPORTED_FUNCTIONS"] = ["_main"]
+    env["EXPORTED_FUNCTIONS"] = [
+        "_main",
+        "_godot_minigame_startup_abi_version",
+        "_godot_minigame_startup_policy_bits",
+        "_godot_minigame_startup_policy_schema_version",
+        "_godot_minigame_startup_prepare",
+        "_godot_minigame_startup_status",
+        "_godot_minigame_startup_stage",
+        "_godot_minigame_startup_cancel",
+        "_godot_minigame_startup_dispose",
+    ]
     env["EXPORTED_RUNTIME_METHODS"] = []
 
     # Validate arch.

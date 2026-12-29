@@ -237,7 +237,7 @@ bool RenderingServerDefault::has_changed() const {
 	return changes > 0;
 }
 
-void RenderingServerDefault::_init() {
+void RenderingServerDefault::_init_servers() {
 	RSG::threaded = create_thread;
 
 	RSG::canvas = memnew(RendererCanvasCull);
@@ -256,7 +256,32 @@ void RenderingServerDefault::_init() {
 	RSG::gi = RSG::rasterizer->get_gi();
 	RSG::fog = RSG::rasterizer->get_fog();
 	RSG::canvas_render = RSG::rasterizer->get_canvas();
-	sr->set_scene_render(RSG::rasterizer->get_scene());
+}
+
+void RenderingServerDefault::_init() {
+	_init_servers();
+	RSG::rasterizer->initialize_scene();
+	static_cast<RendererSceneCull *>(RSG::scene)->set_scene_render(RSG::rasterizer->get_scene());
+}
+
+void RenderingServerDefault::init_staged() {
+	ERR_FAIL_COND_MSG(create_thread, "Staged rendering server startup is not supported with a separate render thread.");
+	_init_servers();
+	staged_scene_initialized = false;
+}
+
+bool RenderingServerDefault::init_staged_step() {
+	if (!staged_scene_initialized) {
+		staged_scene_initialized = true;
+		if (RSG::rasterizer->initialize_scene()) {
+			return true;
+		}
+	}
+	return RSG::rasterizer->step_scene_initialization();
+}
+
+void RenderingServerDefault::init_staged_finish() {
+	static_cast<RendererSceneCull *>(RSG::scene)->set_scene_render(RSG::rasterizer->get_scene());
 }
 
 void RenderingServerDefault::_finish() {

@@ -865,6 +865,11 @@ protected:
 public:
 	static RasterizerSceneGLES3 *get_singleton() { return singleton; }
 
+	// Minigame staged startup: compiles one SceneShader variant per call and
+	// binds the default variant once all variants are ready. Returns true when
+	// the scene shader initialization is complete.
+	bool step_scene_shader_initialization();
+
 	RasterizerCanvasGLES3 *canvas = nullptr;
 
 	RenderGeometryInstance *geometry_instance_create(RID p_base) override;

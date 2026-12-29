@@ -33,13 +33,16 @@
 #include "image_compress_basisu.h"
 
 #include "core/config/project_settings.h"
+#include "core/minigame_startup.h"
 
 void initialize_basis_universal_module(ModuleInitializationLevel p_level) {
 	if (p_level != MODULE_INITIALIZATION_LEVEL_SCENE) {
 		return;
 	}
 
-	basis_universal_init();
+	if (!MinigameStartup::defer_basisu()) {
+		basis_universal_init();
+	}
 
 #ifdef TOOLS_ENABLED
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/textures/basis_universal/rdo_dict_size", PROPERTY_HINT_RANGE, "64,65536,1"), 1024);

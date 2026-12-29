@@ -71,6 +71,16 @@ public:
 	static int test_entrypoint(int argc, char *argv[], bool &tests_need_run);
 	static Error setup(const char *execpath, int argc, char *argv[], bool p_second_phase = true);
 	static Error setup2(bool p_show_boot_logo = true); // The thread calling setup2() will effectively become the main thread.
+	// Phased setup2 stages used by the staged (minigame) startup driver. The
+	// synchronous setup2() runs the same stage sequence in order.
+	static Error setup2_stage_pre_render();
+	static Error setup2_stage_render_begin(bool p_staged);
+	static bool setup2_stage_render_step();
+	static void setup2_stage_render_finish();
+	static Error setup2_stage_services(bool p_show_boot_logo);
+	static Error setup2_stage_scene_types();
+	static Error setup2_stage_scene_modules();
+	static Error setup2_stage_finalize();
 	static String get_locale_override();
 	static void setup_boot_logo();
 	static Error test_setup();

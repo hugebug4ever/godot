@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "templateId": "hugebug4ever-godot-minigame-startup",
+  "templateSchema": 1,
+  "bridgeAbi": 1,
+  "startupAbi": 1,
+  "policySchema": 1,
+  "revision": 101,
+  "godot": {
+    "tag": "4.7.2-stable",
+    "version": "4.7.2.stable",
+    "commit": "ed1daf0bf001b61586d9930840f2f1394092c079"
+  },
+  "toolchain": {
+    "emscriptenVersion": "4.0.3",
+    "sconsVersion": "4.11.1",
+    "upstreamPlugin": {
+      "name": "godot_for_minigame",
+      "version": "v0.3.4",
+      "commit": "9e0a5b3e2a18203a5127d93ea97de64801046a31"
+    }
+  },
+  "profile": "2d_full",
+  "target": "release",
+  "features": {
+    "simd": false,
+    "threads": false,
+    "wasmExceptions": false
+  },
+  "build": {
+    "disable3d": true,
+    "javascriptEval": true,
+    "moduleWebrtc": false,
+    "moduleWebxr": false,
+    "moduleOpenxr": false,
+    "moduleMobileVr": false,
+    "moduleCamera": false,
+    "moduleEnet": false,
+    "moduleUpnp": false
+  }
+}

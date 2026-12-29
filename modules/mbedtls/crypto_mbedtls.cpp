@@ -322,6 +322,8 @@ void CryptoMbedTLS::finalize_crypto() {
 	Crypto::_create = nullptr;
 	Crypto::_load_default_certificates = nullptr;
 	default_certs = nullptr;
+	default_certs_deferred = false;
+	default_certs_deferred_path = String();
 	X509CertificateMbedTLS::finalize();
 	CryptoKeyMbedTLS::finalize();
 	HMACContextMbedTLS::finalize();
@@ -342,13 +344,30 @@ CryptoMbedTLS::~CryptoMbedTLS() {
 }
 
 Ref<X509CertificateMbedTLS> CryptoMbedTLS::default_certs;
+bool CryptoMbedTLS::default_certs_deferred = false;
+String CryptoMbedTLS::default_certs_deferred_path;
 
 Ref<X509CertificateMbedTLS> CryptoMbedTLS::get_default_certificates() {
+	if (default_certs.is_null() && default_certs_deferred) {
+		// Deferred startup (minigame policy): load on first TLS use instead of
+		// parsing the CA bundle during engine startup.
+		const String deferred_path = default_certs_deferred_path;
+		default_certs_deferred = false;
+		load_default_certificates(deferred_path, false);
+	}
 	return default_certs;
 }
 
-void CryptoMbedTLS::load_default_certificates(const String &p_path) {
+void CryptoMbedTLS::load_default_certificates(const String &p_path, bool p_defer) {
 	ERR_FAIL_COND(default_certs.is_valid());
+
+	if (p_defer) {
+		default_certs_deferred = true;
+		default_certs_deferred_path = p_path;
+		return;
+	}
+	default_certs_deferred = false;
+	default_certs_deferred_path = String();
 
 	default_certs = memnew(X509CertificateMbedTLS);
 	ERR_FAIL_COND(default_certs.is_null());

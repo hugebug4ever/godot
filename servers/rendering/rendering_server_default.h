@@ -92,6 +92,9 @@ class RenderingServerDefault : public RenderingServer {
 	void _run_post_draw_steps();
 	void _init();
 	void _finish();
+	void _init_servers();
+
+	bool staged_scene_initialized = false;
 
 	void _free(RID p_rid);
 
@@ -1206,6 +1209,12 @@ public:
 	virtual bool has_changed() const override;
 	virtual void init() override;
 	virtual void finish() override;
+	// Minigame staged startup: init_staged() performs the native (non-threaded)
+	// server setup, init_staged_step() advances the scene renderer startup by
+	// one unit, and init_staged_finish() binds the scene renderer.
+	void init_staged();
+	bool init_staged_step();
+	void init_staged_finish();
 	virtual void tick() override;
 	virtual void pre_draw(bool p_will_draw) override;
 

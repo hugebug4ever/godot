@@ -189,7 +189,9 @@ const GodotDisplayCursor = {
 		visible: true,
 		cursors: {},
 		set_style: function (style) {
-			GodotConfig.canvas.style.cursor = style;
+			if (GodotConfig.canvas) {
+				GodotConfig.canvas.style.cursor = style;
+			}
 		},
 		set_shape: function (shape) {
 			GodotDisplayCursor.shape = shape;

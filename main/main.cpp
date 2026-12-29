@@ -48,6 +48,8 @@
 #include "core/io/image_loader.h"
 #include "core/io/resource_loader.h"
 #include "core/io/resource_saver.h"
+#include "core/minigame_startup.h"
+#include "core/minigame_trace.h"
 #include "core/object/class_db.h"
 #include "core/object/message_queue.h"
 #include "core/object/script_language.h"
@@ -1034,6 +1036,7 @@ int Main::test_entrypoint(int argc, char *argv[], bool &tests_need_run) {
 
 Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_phase) {
 	GodotProfileZone("setup");
+	MINIGAME_TRACE_SCOPE("lifecycle", "Main::setup");
 	Thread::make_main_thread();
 	set_current_thread_safe_for_nodes(true);
 
@@ -2135,6 +2138,10 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 #endif
 	}
 
+	// The minigame startup policy lives in project.godot. Read it as soon as
+	// project settings are available, before core modules or the renderer use it.
+	MinigameStartup::refresh_policy_from_settings();
+
 	// Initialize WorkerThreadPool.
 	{
 #ifdef THREADS_ENABLED
@@ -3030,8 +3037,9 @@ Error _parse_resource_dummy(void *p_data, VariantParser::Stream *p_stream, Ref<R
 	return OK;
 }
 
-Error Main::setup2(bool p_show_boot_logo) {
-	GodotProfileZone("setup2");
+Error Main::setup2_stage_pre_render() {
+	MINIGAME_TRACE_SCOPE("stage", "setup2_pre_render");
+	GodotProfileZone("setup2_pre_render");
 	OS::get_singleton()->benchmark_begin_measure("Startup", "Main::Setup2");
 
 	Thread::make_main_thread(); // Make whatever thread call this the main thread.
@@ -3557,23 +3565,47 @@ Error Main::setup2(bool p_show_boot_logo) {
 		OS::get_singleton()->benchmark_end_measure("Servers", "Tablet Driver");
 	}
 
-	/* Initialize Rendering Server */
+	return OK;
+}
 
-	{
-		OS::get_singleton()->benchmark_begin_measure("Servers", "Rendering");
+Error Main::setup2_stage_render_begin(bool p_staged) {
+	MINIGAME_TRACE_SCOPE("stage", "setup2_render_begin");
+	OS::get_singleton()->benchmark_begin_measure("Servers", "Rendering");
 
-		rendering_server = memnew(RenderingServerDefault(OS::get_singleton()->is_separate_thread_rendering_enabled()));
+	rendering_server = memnew(RenderingServerDefault(OS::get_singleton()->is_separate_thread_rendering_enabled()));
 
+	if (p_staged && !OS::get_singleton()->is_separate_thread_rendering_enabled()) {
+		static_cast<RenderingServerDefault *>(rendering_server)->init_staged();
+	} else {
 		rendering_server->init();
-		//rendering_server->call_set_use_vsync(OS::get_singleton()->_use_vsync);
-		rendering_server->set_render_loop_enabled(!disable_render_loop);
-
-		if (profile_gpu || (!editor && bool(GLOBAL_GET("debug/settings/stdout/print_gpu_profile")))) {
-			rendering_server->set_print_gpu_profile(true);
-		}
-
-		OS::get_singleton()->benchmark_end_measure("Servers", "Rendering");
 	}
+	//rendering_server->call_set_use_vsync(OS::get_singleton()->_use_vsync);
+
+	return OK;
+}
+
+bool Main::setup2_stage_render_step() {
+	MINIGAME_TRACE_SCOPE("stage", "setup2_render_step");
+	RenderingServerDefault *rs = static_cast<RenderingServerDefault *>(rendering_server);
+	return rs->init_staged_step();
+}
+
+void Main::setup2_stage_render_finish() {
+	RenderingServerDefault *rs = static_cast<RenderingServerDefault *>(rendering_server);
+	if (MinigameStartup::is_staged() && !OS::get_singleton()->is_separate_thread_rendering_enabled()) {
+		rs->init_staged_finish();
+	}
+	rendering_server->set_render_loop_enabled(!disable_render_loop);
+
+	if (profile_gpu || (!editor && bool(GLOBAL_GET("debug/settings/stdout/print_gpu_profile")))) {
+		rendering_server->set_print_gpu_profile(true);
+	}
+
+	OS::get_singleton()->benchmark_end_measure("Servers", "Rendering");
+}
+
+Error Main::setup2_stage_services(bool p_show_boot_logo) {
+	MINIGAME_TRACE_SCOPE("stage", "setup2_services");
 
 #ifdef UNIX_ENABLED
 	// Print warning after initializing the renderer but before initializing audio.
@@ -3762,6 +3794,11 @@ Error Main::setup2(bool p_show_boot_logo) {
 		OS::get_singleton()->benchmark_end_measure("Startup", "Text Server");
 	}
 
+	return OK;
+}
+
+Error Main::setup2_stage_scene_types() {
+	MINIGAME_TRACE_SCOPE("stage", "setup2_scene_types");
 	MAIN_PRINT("Main: Load Scene Types");
 
 	OS::get_singleton()->benchmark_begin_measure("Startup", "Scene");
@@ -3786,6 +3823,11 @@ Error Main::setup2(bool p_show_boot_logo) {
 
 	register_scene_singletons();
 
+	return OK;
+}
+
+Error Main::setup2_stage_scene_modules() {
+	MINIGAME_TRACE_SCOPE("stage", "setup2_scene_modules");
 	{
 		OS::get_singleton()->benchmark_begin_measure("Scene", "Modules and Extensions");
 
@@ -3832,6 +3874,11 @@ Error Main::setup2(bool p_show_boot_logo) {
 
 #endif
 
+	return OK;
+}
+
+Error Main::setup2_stage_finalize() {
+	MINIGAME_TRACE_SCOPE("stage", "setup2_finalize");
 	MAIN_PRINT("Main: Load Platforms");
 
 	OS::get_singleton()->benchmark_begin_measure("Startup", "Platforms");
@@ -3916,6 +3963,31 @@ Error Main::setup2(bool p_show_boot_logo) {
 	OS::get_singleton()->benchmark_end_measure("Startup", "Main::Setup2");
 
 	return OK;
+}
+
+Error Main::setup2(bool p_show_boot_logo) {
+	Error err = setup2_stage_pre_render();
+	if (err != OK) {
+		return err;
+	}
+	err = setup2_stage_render_begin(false);
+	if (err != OK) {
+		return err;
+	}
+	setup2_stage_render_finish();
+	err = setup2_stage_services(p_show_boot_logo);
+	if (err != OK) {
+		return err;
+	}
+	err = setup2_stage_scene_types();
+	if (err != OK) {
+		return err;
+	}
+	err = setup2_stage_scene_modules();
+	if (err != OK) {
+		return err;
+	}
+	return setup2_stage_finalize();
 }
 
 void Main::setup_boot_logo() {
@@ -4012,6 +4084,7 @@ static MainTimerSync main_timer_sync;
 // an early exit with that error code.
 int Main::start() {
 	GodotProfileZone("start");
+	MINIGAME_TRACE_SCOPE("lifecycle", "Main::start");
 	OS::get_singleton()->benchmark_begin_measure("Startup", "Main::Start");
 
 	ERR_FAIL_COND_V(!_start_success, EXIT_FAILURE);
@@ -4755,7 +4828,7 @@ int Main::start() {
 			OS::get_singleton()->benchmark_begin_measure("Startup", "Load Game");
 
 			// Load SSL Certificates from Project Settings (or builtin).
-			Crypto::load_default_certificates(GLOBAL_GET("network/tls/certificate_bundle_override"));
+			Crypto::load_default_certificates(GLOBAL_GET("network/tls/certificate_bundle_override"), MinigameStartup::defer_tls_certificates());
 
 			if (!game_path.is_empty()) {
 				Node *scene = nullptr;
@@ -4789,7 +4862,7 @@ int Main::start() {
 #endif
 
 				String icon_path = GLOBAL_GET("application/config/icon");
-				if (DisplayServer::get_singleton()->has_feature(DisplayServerEnums::FEATURE_ICON) && !icon_path.is_empty() && !has_icon) {
+				if (!MinigameStartup::skip_web_icon() && DisplayServer::get_singleton()->has_feature(DisplayServerEnums::FEATURE_ICON) && !icon_path.is_empty() && !has_icon) {
 					Ref<Image> icon;
 					icon.instantiate();
 					if (ImageLoader::load_image(icon_path, icon) == OK) {
@@ -4832,7 +4905,7 @@ int Main::start() {
 #endif
 	}
 
-	if (DisplayServer::get_singleton()->has_feature(DisplayServerEnums::FEATURE_ICON) && !has_icon && OS::get_singleton()->get_bundle_icon_path().is_empty()) {
+	if (!MinigameStartup::skip_web_icon() && DisplayServer::get_singleton()->has_feature(DisplayServerEnums::FEATURE_ICON) && !has_icon && OS::get_singleton()->get_bundle_icon_path().is_empty()) {
 		Ref<Image> icon = memnew(Image(app_icon_png));
 		DisplayServer::get_singleton()->set_icon(icon);
 	}

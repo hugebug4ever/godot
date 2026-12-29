@@ -103,6 +103,11 @@ private:
 		};
 
 		LocalVector<AHashMap<uint64_t, Specialization>> variants;
+		// Incremental variant initialization state (minigame staged startup).
+		// When fully_initialized is false the version may hold only a prefix of
+		// the variants; any bind call completes the remaining work synchronously.
+		uint32_t variants_initialized = 0;
+		bool fully_initialized = false;
 	};
 
 	void _get_uniform_locations(Version::Specialization &spec, Version *p_version);
@@ -110,6 +115,7 @@ private:
 
 	void _clear_version(Version *p_version);
 	void _initialize_version(Version *p_version);
+	bool _initialize_version_step(Version *p_version);
 
 	RID_Owner<Version, true> version_owner;
 
@@ -186,7 +192,7 @@ protected:
 		Version *version = version_owner.get_or_null(p_version);
 		ERR_FAIL_NULL_V(version, false);
 
-		if (version->variants.is_empty()) {
+		if (!version->fully_initialized) {
 			_initialize_version(version); //may lack initialization
 		}
 
@@ -242,6 +248,13 @@ public:
 	bool version_is_valid(RID p_version);
 
 	bool version_free(RID p_version);
+
+	// Incremental (staged) variant initialization. version_initialize_step()
+	// compiles at most one shader variant per call and returns the number of
+	// variants still pending (0 when the version is fully initialized, -1 for an
+	// invalid version). version_is_initialized() reports the completed state.
+	int version_initialize_step(RID p_version);
+	bool version_is_initialized(RID p_version);
 
 	static void set_shader_cache_dir(const String &p_dir);
 	static void set_shader_cache_save_compressed(bool p_enable);

@@ -33,6 +33,7 @@
 #ifdef GLES3_ENABLED
 
 #include "core/io/dir_access.h"
+#include "core/minigame_trace.h"
 #include "core/string/string_builder.h"
 #include "drivers/gles3/rasterizer_util_gles3.h"
 #include "drivers/gles3/storage/config.h"
@@ -305,12 +306,16 @@ void ShaderGLES3::_get_uniform_locations(Version::Specialization &spec, Version 
 }
 
 void ShaderGLES3::_compile_specialization(Version::Specialization &spec, uint32_t p_variant, Version *p_version, uint64_t p_specialization) {
+	MINIGAME_DEEP_SCOPE_ARG("shader", "compile_specialization", (int)p_variant);
+
 	spec.id = glCreateProgram();
 	spec.ok = false;
 	GLint status;
 
 	//vertex stage
 	{
+		MINIGAME_DEEP_SCOPE_ARG("shader", "vertex_stage", (int)p_variant);
+
 		StringBuilder builder;
 		_build_variant_code(builder, p_variant, p_version, STAGE_TYPE_VERTEX, p_specialization);
 
@@ -359,6 +364,8 @@ void ShaderGLES3::_compile_specialization(Version::Specialization &spec, uint32_
 
 	//fragment stage
 	{
+		MINIGAME_DEEP_SCOPE_ARG("shader", "fragment_stage", (int)p_variant);
+
 		StringBuilder builder;
 		_build_variant_code(builder, p_variant, p_version, STAGE_TYPE_FRAGMENT, p_specialization);
 
@@ -424,7 +431,10 @@ void ShaderGLES3::_compile_specialization(Version::Specialization &spec, uint32_
 		}
 	}
 
-	glLinkProgram(spec.id);
+	{
+		MINIGAME_DEEP_SCOPE_ARG("shader", "glLinkProgram", (int)p_variant);
+		glLinkProgram(spec.id);
+	}
 
 	glGetProgramiv(spec.id, GL_LINK_STATUS, &status);
 	if (status == GL_FALSE) {
@@ -464,7 +474,10 @@ void ShaderGLES3::_compile_specialization(Version::Specialization &spec, uint32_
 		ERR_FAIL();
 	}
 
-	_get_uniform_locations(spec, p_version);
+	{
+		MINIGAME_DEEP_SCOPE_ARG("shader", "uniform_locations", (int)p_variant);
+		_get_uniform_locations(spec, p_version);
+	}
 
 	spec.ok = true;
 }
@@ -684,6 +697,8 @@ void ShaderGLES3::_save_to_cache(Version *p_version) {
 void ShaderGLES3::_clear_version(Version *p_version) {
 	// Variants not compiled yet, just return
 	if (p_version->variants.is_empty()) {
+		p_version->variants_initialized = 0;
+		p_version->fully_initialized = false;
 		return;
 	}
 
@@ -698,24 +713,69 @@ void ShaderGLES3::_clear_version(Version *p_version) {
 	}
 
 	p_version->variants.clear();
+	p_version->variants_initialized = 0;
+	p_version->fully_initialized = false;
+}
+
+bool ShaderGLES3::_initialize_version_step(Version *p_version) {
+	ERR_FAIL_COND_V(p_version->fully_initialized, true);
+
+	const bool use_cache = shader_cache_dir_valid && !(feedback_count > 0 && GLES3::Config::get_singleton()->disable_transform_feedback_shader_cache);
+	if (p_version->variants.is_empty()) {
+		if (use_cache && _load_from_cache(p_version)) {
+			p_version->variants_initialized = variant_count;
+			p_version->fully_initialized = true;
+			return true;
+		}
+		p_version->variants.reserve(variant_count);
+		for (int i = 0; i < variant_count; i++) {
+			p_version->variants.push_back(AHashMap<uint64_t, Version::Specialization>());
+		}
+		p_version->variants_initialized = 0;
+	}
+
+	ERR_FAIL_INDEX_V(p_version->variants_initialized, variant_count, true);
+	const uint32_t variant = p_version->variants_initialized;
+	Version::Specialization spec;
+	_compile_specialization(spec, variant, p_version, specialization_default_mask);
+	p_version->variants[variant].insert(specialization_default_mask, spec);
+	p_version->variants_initialized++;
+	MINIGAME_TRACE_POINT_ARG("shader", "variant_initialized", (int)variant);
+
+	if (p_version->variants_initialized >= (uint32_t)variant_count) {
+		if (use_cache) {
+			_save_to_cache(p_version);
+		}
+		p_version->fully_initialized = true;
+		return true;
+	}
+	return false;
 }
 
 void ShaderGLES3::_initialize_version(Version *p_version) {
-	ERR_FAIL_COND(p_version->variants.size() > 0);
-	bool use_cache = shader_cache_dir_valid && !(feedback_count > 0 && GLES3::Config::get_singleton()->disable_transform_feedback_shader_cache);
-	if (use_cache && _load_from_cache(p_version)) {
-		return;
+	while (!p_version->fully_initialized) {
+		if (_initialize_version_step(p_version)) {
+			break;
+		}
 	}
-	p_version->variants.reserve(variant_count);
-	for (int i = 0; i < variant_count; i++) {
-		p_version->variants.push_back(AHashMap<uint64_t, Version::Specialization>());
-		Version::Specialization spec;
-		_compile_specialization(spec, i, p_version, specialization_default_mask);
-		p_version->variants[i].insert(specialization_default_mask, spec);
+}
+
+int ShaderGLES3::version_initialize_step(RID p_version) {
+	Version *version = version_owner.get_or_null(p_version);
+	ERR_FAIL_NULL_V(version, -1);
+	if (version->fully_initialized) {
+		return 0;
 	}
-	if (use_cache) {
-		_save_to_cache(p_version);
+	_initialize_version_step(version);
+	if (version->fully_initialized) {
+		return 0;
 	}
+	return variant_count - (int)version->variants_initialized;
+}
+
+bool ShaderGLES3::version_is_initialized(RID p_version) {
+	Version *version = version_owner.get_or_null(p_version);
+	return version != nullptr && version->fully_initialized;
 }
 
 void ShaderGLES3::version_set_code(RID p_version, const HashMap<String, String> &p_code, const String &p_uniforms, const String &p_vertex_globals, const String &p_fragment_globals, const Vector<String> &p_custom_defines, const LocalVector<ShaderGLES3::TextureUniformData> &p_texture_uniforms, bool p_initialize) {

@@ -124,7 +124,7 @@ HMACContext *HMACContext::create(bool p_notify_postinitialize) {
 
 /// Crypto
 
-void (*Crypto::_load_default_certificates)(const String &p_path) = nullptr;
+void (*Crypto::_load_default_certificates)(const String &p_path, bool p_defer) = nullptr;
 Crypto *(*Crypto::_create)(bool p_notify_postinitialize) = nullptr;
 Crypto *Crypto::create(bool p_notify_postinitialize) {
 	if (_create) {
@@ -133,9 +133,9 @@ Crypto *Crypto::create(bool p_notify_postinitialize) {
 	ERR_FAIL_V_MSG(nullptr, "Crypto is not available when the mbedtls module is disabled.");
 }
 
-void Crypto::load_default_certificates(const String &p_path) {
+void Crypto::load_default_certificates(const String &p_path, bool p_defer) {
 	if (_load_default_certificates) {
-		_load_default_certificates(p_path);
+		_load_default_certificates(p_path, p_defer);
 	}
 }
 

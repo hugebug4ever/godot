@@ -36,6 +36,8 @@
 #include "core/config/project_settings.h"
 #include "core/io/dir_access.h"
 #include "core/io/image.h"
+#include "core/minigame_startup.h"
+#include "core/minigame_trace.h"
 #include "core/os/os.h"
 #include "drivers/gles3/rasterizer_util_gles3.h"
 #include "servers/display/display_server.h"
@@ -197,6 +199,35 @@ void RasterizerGLES3::initialize() {
 	if (Engine::get_singleton()->get_gpu_index() >= 0) {
 		WARN_PRINT("The Compatibility renderer does not support overriding the GPU with the --gpu-index command line argument. Falling back to the default GPU for OpenGL applications.");
 	}
+}
+
+bool RasterizerGLES3::initialize_scene() {
+	MINIGAME_TRACE_SCOPE("render", "initialize_scene");
+	if (!scene) {
+		scene = memnew(RasterizerSceneGLES3());
+		// Has to be a separate call due to TextureStorage & MaterialStorage needing to interact for TexBlit Shaders.
+		texture_storage->_tex_blit_shader_initialize();
+	}
+
+	if (MinigameStartup::defer_scene_shaders()) {
+		// Scene shaders are compiled on first actual use (see ShaderGLES3::_version_bind_shader).
+		return true;
+	}
+	if (MinigameStartup::is_staged()) {
+		// Caller drives compilation through step_scene_initialization().
+		return false;
+	}
+	while (!step_scene_initialization()) {
+	}
+	return true;
+}
+
+bool RasterizerGLES3::step_scene_initialization() {
+	if (!scene) {
+		return true;
+	}
+	MINIGAME_TRACE_SCOPE("render", "step_scene_initialization");
+	return scene->step_scene_shader_initialization();
 }
 
 void RasterizerGLES3::finalize() {
@@ -381,9 +412,6 @@ RasterizerGLES3::RasterizerGLES3() {
 	gi = memnew(GLES3::GI);
 	fog = memnew(GLES3::Fog);
 	canvas = memnew(RasterizerCanvasGLES3());
-	scene = memnew(RasterizerSceneGLES3());
-	// Has to be a separate call due to TextureStorage & MaterialStorage needing to interact for TexBlit Shaders
-	texture_storage->_tex_blit_shader_initialize();
 
 	// Disable OpenGL linear to sRGB conversion, because Godot will always do this conversion itself.
 	if (config->srgb_framebuffer_supported) {

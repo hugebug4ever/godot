@@ -121,11 +121,11 @@ class Crypto : public RefCounted {
 protected:
 	static void _bind_methods();
 	static Crypto *(*_create)(bool p_notify_postinitialize);
-	static void (*_load_default_certificates)(const String &p_path);
+	static void (*_load_default_certificates)(const String &p_path, bool p_defer);
 
 public:
 	static Crypto *create(bool p_notify_postinitialize = true);
-	static void load_default_certificates(const String &p_path);
+	static void load_default_certificates(const String &p_path, bool p_defer = false);
 
 	virtual PackedByteArray generate_random_bytes(int p_bytes) = 0;
 	virtual Ref<CryptoKey> generate_rsa(int p_bytes) = 0;

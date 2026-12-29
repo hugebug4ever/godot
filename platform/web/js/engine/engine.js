@@ -78,12 +78,16 @@ const Engine = (function () {
 				if (initPromise) {
 					return initPromise;
 				}
+				if (basePath) {
+					this._basePath = basePath;
+				}
+				const resolvedBasePath = basePath || this._basePath;
 				if (loadPromise == null) {
-					if (!basePath) {
+					if (!resolvedBasePath) {
 						initPromise = Promise.reject(new Error('A base path must be provided when calling `init` and the engine is not loaded.'));
 						return initPromise;
 					}
-					Engine.load(basePath, this.config.fileSizes[`${basePath}.wasm`]);
+					Engine.load(resolvedBasePath, this.config.fileSizes[`${resolvedBasePath}.wasm`]);
 				}
 				const me = this;
 				function doInit(promise) {
@@ -151,33 +155,134 @@ const Engine = (function () {
 						return Promise.reject(new Error('The engine must be initialized before it can be started'));
 					}
 
+					const runtime = me.rtenv;
+					const getStartupAbiVersion = runtime['_godot_minigame_startup_abi_version'];
+					const hasStartupApi = typeof getStartupAbiVersion === 'function';
+					if (hasStartupApi) {
+						const abiVersion = getStartupAbiVersion();
+						const prepareStartup = runtime['_godot_minigame_startup_prepare'];
+						if (abiVersion !== 1 || typeof prepareStartup !== 'function' || !prepareStartup(abiVersion)) {
+							initPromise = null;
+							if (me.rtenv === runtime) {
+								me.rtenv = null;
+							}
+							return Promise.reject(new Error('The engine WASM and template JS have incompatible minigame startup ABIs.'));
+						}
+					}
+
 					let config = {};
 					try {
 						config = me.config.getGodotConfig(function () {
-							me.rtenv = null;
+							if (me.rtenv === runtime) {
+								me.rtenv = null;
+							}
 						});
 					} catch (e) {
 						return Promise.reject(e);
 					}
 					// Godot configuration.
-					me.rtenv['initConfig'](config);
+					runtime['initConfig'](config);
 
 					// Preload GDExtension libraries.
-					if (me.config.gdextensionLibs.length > 0 && !me.rtenv['loadDynamicLibrary']) {
+					if (me.config.gdextensionLibs.length > 0 && !runtime['loadDynamicLibrary']) {
 						return Promise.reject(new Error('GDExtension libraries are not supported by this engine version. '
 							+ 'Enable "Extensions Support" for your export preset and/or build your custom template with "dlink_enabled=yes".'));
 					}
 					return new Promise(function (resolve, reject) {
 						for (const file of preloader.preloadedFiles) {
-							me.rtenv['copyToFS'](file.path, file.buffer);
+							runtime['copyToFS'](file.path, file.buffer);
 						}
 						preloader.preloadedFiles.length = 0; // Clear memory
-						me.rtenv['callMain'](me.config.args);
-						initPromise = null;
+						try {
+							runtime['callMain'](me.config.args);
+						} catch (e) {
+							initPromise = null;
+							reject(e);
+							return;
+						}
 						me.installServiceWorker();
-						resolve();
+
+						if (!hasStartupApi) {
+							initPromise = null;
+							resolve();
+							return;
+						}
+
+						const getStartupStatus = runtime['_godot_minigame_startup_status'];
+						if (typeof getStartupStatus !== 'function') {
+							initPromise = null;
+							if (me.rtenv === runtime) {
+								me.rtenv = null;
+							}
+							reject(new Error('The engine is missing the minigame startup status export.'));
+							return;
+						}
+
+						const schedule = typeof requestAnimationFrame === 'function'
+							? function (callback) { return requestAnimationFrame(callback); }
+							: function (callback) { return setTimeout(callback, 16); };
+						function pollStartup() {
+							let status = 0;
+							try {
+								status = getStartupStatus();
+							} catch (e) {
+								initPromise = null;
+								if (me.rtenv === runtime) {
+									me.rtenv = null;
+								}
+								reject(e);
+								return;
+							}
+							if (status === 1) {
+								schedule(pollStartup);
+								return;
+							}
+							initPromise = null;
+							if (status === 2) {
+								resolve();
+							} else if (status === 3) {
+								// Cancellation is a normal result. A retry must create a new runtime.
+								const disposeStartup = runtime['_godot_minigame_startup_dispose'];
+								if (typeof disposeStartup === 'function') {
+									disposeStartup();
+								}
+								if (me.rtenv === runtime) {
+									me.rtenv = null;
+								}
+								resolve({ status: 'cancelled' });
+							} else {
+								const disposeStartup = runtime['_godot_minigame_startup_dispose'];
+								if (typeof disposeStartup === 'function') {
+									disposeStartup();
+								}
+								if (me.rtenv === runtime) {
+									me.rtenv = null;
+								}
+								reject(new Error(`Godot minigame startup failed (status ${status}).`));
+							}
+						}
+						pollStartup();
 					});
 				});
+			},
+
+			/**
+			 * Request cancellation of a staged startup. Cancellation is observed
+			 * between startup stages; the promise returned by start() resolves
+			 * with { status: 'cancelled' } after cleanup. A retry must initialize
+			 * a new engine runtime.
+			 *
+			 * @return {boolean} Whether a running staged startup accepted the request.
+			 */
+			cancelStartup: function () {
+				if (this.rtenv
+					&& typeof this.rtenv['_godot_minigame_startup_status'] === 'function'
+					&& this.rtenv['_godot_minigame_startup_status']() === 1
+					&& typeof this.rtenv['_godot_minigame_startup_cancel'] === 'function') {
+					this.rtenv['_godot_minigame_startup_cancel']();
+					return true;
+				}
+				return false;
 			},
 
 			/**

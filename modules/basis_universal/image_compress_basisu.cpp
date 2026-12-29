@@ -51,8 +51,13 @@ static bool initialized = false;
 
 GODOT_GCC_WARNING_POP
 
+static bool basisu_transcoder_initialized = false;
+
 void basis_universal_init() {
-	basist::basisu_transcoder_init();
+	if (!basisu_transcoder_initialized) {
+		basist::basisu_transcoder_init();
+		basisu_transcoder_initialized = true;
+	}
 }
 
 #ifdef TOOLS_ENABLED
@@ -87,6 +92,7 @@ inline void _basisu_pad_mipmap(const uint8_t *p_image_mip_data, Vector<uint8_t> 
 }
 
 Vector<uint8_t> basis_universal_packer(const Ref<Image> &p_image, Image::UsedChannels p_channels, const Image::BasisUniversalPackerParams &p_basisu_params) {
+	basis_universal_init();
 	init_mutex.lock();
 	if (!initialized) {
 		basisu::basisu_encoder_init();
@@ -273,6 +279,9 @@ Vector<uint8_t> basis_universal_packer(const Ref<Image> &p_image, Image::UsedCha
 #endif // TOOLS_ENABLED
 
 Ref<Image> basis_universal_unpacker_ptr(const uint8_t *p_data, int p_size) {
+	// Deferred startup (minigame policy): initialize the transcoder on first decode.
+	basis_universal_init();
+
 	uint64_t start_time = OS::get_singleton()->get_ticks_msec();
 
 	Ref<Image> image;

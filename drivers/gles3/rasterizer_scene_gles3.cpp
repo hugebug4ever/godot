@@ -33,6 +33,7 @@
 #ifdef GLES3_ENABLED
 
 #include "core/config/project_settings.h"
+#include "core/minigame_trace.h"
 #include "core/templates/sort_array.h"
 #include "drivers/gles3/effects/copy_effects.h"
 #include "drivers/gles3/effects/cubemap_filter.h"
@@ -4615,7 +4616,6 @@ RasterizerSceneGLES3::RasterizerSceneGLES3() {
 		}
 		material_storage->shaders.scene_shader.initialize(global_defines);
 		scene_globals.shader_default_version = material_storage->shaders.scene_shader.version_create();
-		material_storage->shaders.scene_shader.version_bind_shader(scene_globals.shader_default_version, SceneShaderGLES3::MODE_COLOR);
 	}
 
 	{
@@ -4747,6 +4747,24 @@ void sky() {
 
 	// MultiMesh may read from color when color is disabled, so make sure that the color defaults to white instead of black;
 	glVertexAttrib4f(RSE::ARRAY_COLOR, 1.0, 1.0, 1.0, 1.0);
+}
+
+bool RasterizerSceneGLES3::step_scene_shader_initialization() {
+	GLES3::MaterialStorage *material_storage = GLES3::MaterialStorage::get_singleton();
+	SceneShaderGLES3 &scene_shader = material_storage->shaders.scene_shader;
+
+	if (scene_shader.version_is_initialized(scene_globals.shader_default_version)) {
+		return true;
+	}
+
+	const int remaining = scene_shader.version_initialize_step(scene_globals.shader_default_version);
+	if (remaining > 0) {
+		return false;
+	}
+
+	scene_shader.version_bind_shader(scene_globals.shader_default_version, SceneShaderGLES3::MODE_COLOR);
+	MINIGAME_TRACE_POINT("render", "scene_shader_default_bound");
+	return true;
 }
 
 RasterizerSceneGLES3::~RasterizerSceneGLES3() {
