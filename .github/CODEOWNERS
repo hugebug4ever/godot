@@ -78,6 +78,9 @@
 /misc/                                        @godotengine/buildsystem
 /misc/extension_api_validation/               @godotengine/gdextension @godotengine/dotnet
 
+# Minigame
+/minigame/                                    @hugebug4ever
+
 # Modules
 
 ## Audio (+ video)

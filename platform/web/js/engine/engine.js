@@ -215,8 +215,12 @@ const Engine = (function () {
 						}
 
 						const schedule = typeof requestAnimationFrame === 'function'
-							? function (callback) { return requestAnimationFrame(callback); }
-							: function (callback) { return setTimeout(callback, 16); };
+							? function (callback) {
+								return requestAnimationFrame(callback);
+							}
+							: function (callback) {
+								return setTimeout(callback, 16);
+							};
 						function pollStartup() {
 							let status = 0;
 							try {
